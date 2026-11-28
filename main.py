@@ -1,47 +1,47 @@
 import os
 import json
-import httpx
 
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import OpenAI, DefaultHttpxClient
 
 load_dotenv()
 
-BASE_URL = os.environ["BASE_URL"]
-API_KEY = os.environ["LIARA_API_KEY"]
-MODEL_NAME = os.environ["VIDEO_MODEL_NAME"]
-
 client = OpenAI(
-    base_url=BASE_URL,
-    api_key=API_KEY,
+    base_url=os.environ["BASE_URL"],
+    api_key=os.environ["LIARA_API_KEY"],
     timeout=660.0,
     max_retries=0,
+    http_client=DefaultHttpxClient(
+        follow_redirects=False
+    ),
 )
 
 
 def main():
     result = client.post(
         "/videos",
-        cast_to=object,
+        cast_to=dict,
         body={
-            "model": MODEL_NAME,
-            "prompt": "A dog dancing with a cat",
+            "model": os.environ["VIDEO_MODEL_NAME"],
+            "prompt": "A cat fighting a dog on stage",
         },
     )
 
-    print(json.dumps(result, indent=4, ensure_ascii=False))
+    print(json.dumps(result, indent=4))
 
-    cost = result.get("usage", {}).get("total_cost_toman")
-    print(f"Cost (Toman): {cost}")
+    print(
+        "Cost (Toman):",
+        (result.get("usage") or {}).get("total_cost_toman")
+    )
 
     video_path = result.get("liara_video_url")
 
     if not video_path:
         raise RuntimeError("Video URL not found.")
 
-    base = urlsplit(BASE_URL)
+    base = urlsplit(os.environ["BASE_URL"])
     origin = f"{base.scheme}://{base.netloc}"
     video_url = urljoin(origin + "/", video_path)
 
@@ -53,31 +53,14 @@ def main():
     ):
         raise RuntimeError("Unexpected video download origin.")
 
-    output_path = Path("output.mp4")
-    temp_path = Path("output.mp4.part")
+    video = client.get(
+        video_url,
+        cast_to=bytes,
+    )
 
-    try:
-        with httpx.stream(
-            "GET",
-            video_url,
-            headers={
-                "Authorization": f"Bearer {API_KEY}",
-            },
-            timeout=660.0,
-            follow_redirects=False,
-        ) as response:
-            response.raise_for_status()
+    Path("output.mp4").write_bytes(video)
 
-            with temp_path.open("wb") as file:
-                for chunk in response.iter_bytes():
-                    file.write(chunk)
-
-        temp_path.replace(output_path)
-
-    finally:
-        temp_path.unlink(missing_ok=True)
-
-    print(f"Video saved: {output_path.resolve()}")
+    print("Video saved: output.mp4")
 
 
 if __name__ == "__main__":
