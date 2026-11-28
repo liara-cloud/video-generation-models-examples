@@ -1,0 +1,5 @@
+.env
+*.part
+*.exe
+ai-video-go
+.DS_Store
