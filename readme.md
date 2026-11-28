@@ -1,4 +1,4 @@
-# PHP + Video Generation Models
+# Go + Video Generation Models
 
 ## Getting Started
 
@@ -11,7 +11,7 @@ cd video-generation-models-examples
 ```
 
 ```
-git checkout php
+git checkout go
 ```
 
 ```
@@ -19,9 +19,9 @@ mv .env.example .env # and set ENVs
 ```
 
 ```
-composer i
+go mod tidy
 ```
 
 ```
-php index.php # and done ... 
+go run . # and done ... 
 ```
