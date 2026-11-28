@@ -6,6 +6,12 @@ use Dotenv\Dotenv;
 use GuzzleHttp\Client;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
+use OpenAI\Transporters\HttpTransporter;
+use OpenAI\ValueObjects\ApiKey;
+use OpenAI\ValueObjects\Transporter\BaseUri;
+use OpenAI\ValueObjects\Transporter\Headers;
+use OpenAI\ValueObjects\Transporter\Payload;
+use OpenAI\ValueObjects\Transporter\QueryParams;
 
 set_time_limit(0);
 
@@ -23,35 +29,41 @@ try {
     $apiKey = $_ENV['LIARA_API_KEY'];
     $model = $_ENV['VIDEO_MODEL_NAME'];
 
-    $client = new Client([
+    $httpClient = new Client([
         'timeout' => 660,
         'connect_timeout' => 30,
         'allow_redirects' => false,
-        'headers' => [
-            'Authorization' => 'Bearer ' . $apiKey
-        ]
+        'http_errors' => true
     ]);
 
-    $response = $client->post($baseURL . '/videos', [
-        'json' => [
-            'model' => $model,
-            'prompt' => 'A cat walking on a beach at sunset'
-        ]
-    ]);
-
-    if ($response->getStatusCode() !== 200 &&
-        $response->getStatusCode() !== 201) {
-        throw new RuntimeException('Unexpected generation status.');
-    }
-
-    $result = json_decode(
-        (string) $response->getBody(),
-        true,
-        512,
-        JSON_THROW_ON_ERROR
+    $headers = Headers::withAuthorization(
+        ApiKey::from($apiKey)
     );
 
-    print_r($result);
+    $openai = new HttpTransporter(
+        $httpClient,
+        BaseUri::from($baseURL),
+        $headers,
+        QueryParams::create(),
+        fn ($request) => $httpClient->send(
+            $request,
+            ['stream' => true]
+        )
+    );
+
+    $response = $openai->requestObject(
+        Payload::create('videos', [
+            'model' => $model,
+            'prompt' => 'a man dancing in the rain, cinematic lighting',
+        ])
+    );
+
+    $result = $response->data();
+
+    echo json_encode(
+        $result,
+        JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
+    ) . PHP_EOL;
 
     echo 'Cost (Toman): ' .
         ($result['usage']['total_cost_toman'] ?? 'Unknown') .
@@ -64,12 +76,12 @@ try {
     $baseUri = new Uri($baseURL);
 
     $origin = $baseUri
-        ->withPath('/')
+        ->withPath('')
         ->withQuery('')
         ->withFragment('');
 
     $videoURL = UriResolver::resolve(
-        $origin,
+        $origin->withPath('/'),
         new Uri($result['liara_video_url'])
     );
 
@@ -82,30 +94,66 @@ try {
         throw new RuntimeException('Unexpected download origin.');
     }
 
+    $downloadClient = new HttpTransporter(
+        $httpClient,
+        BaseUri::from((string) $origin),
+        $headers,
+        QueryParams::create(),
+        fn ($request) => $httpClient->send(
+            $request,
+            ['stream' => true]
+        )
+    );
+
+    $resource = ltrim($videoURL->getPath(), '/');
+
+    if ($videoURL->getQuery() !== '') {
+        $resource .= '?' . $videoURL->getQuery();
+    }
+
+    $video = $downloadClient->requestStream(
+        Payload::list($resource)
+    );
+
+    if ($video->getStatusCode() !== 200) {
+        throw new RuntimeException('Video download failed.');
+    }
+
+    $body = $video->getBody();
+    $tempPath = __DIR__ . '/output.mp4.part';
     $outputPath = __DIR__ . '/output.mp4';
-    $tempPath = $outputPath . '.part';
 
     try {
-        $video = $client->get((string) $videoURL, [
-            'sink' => $tempPath
-        ]);
+        $file = fopen($tempPath, 'wb');
 
-        $video->getBody()->close();
+        if ($file === false) {
+            throw new RuntimeException('Cannot open output file.');
+        }
 
-        if ($video->getStatusCode() !== 200) {
-            throw new RuntimeException('Video download failed.');
+        try {
+            while (!$body->eof()) {
+                $chunk = $body->read(8192);
+
+                if (fwrite($file, $chunk) !== strlen($chunk)) {
+                    throw new RuntimeException('Cannot write video.');
+                }
+            }
+        } finally {
+            fclose($file);
         }
 
         if (!rename($tempPath, $outputPath)) {
-            throw new RuntimeException('Could not save video.');
+            throw new RuntimeException('Cannot save video.');
         }
     } finally {
+        $body->close();
+
         if (is_file($tempPath)) {
             unlink($tempPath);
         }
     }
 
-    echo 'Video saved: ' . $outputPath . PHP_EOL;
+    echo 'Video saved: output.mp4' . PHP_EOL;
 
 } catch (Throwable $error) {
     fwrite(STDERR, 'Error: ' . $error->getMessage() . PHP_EOL);
