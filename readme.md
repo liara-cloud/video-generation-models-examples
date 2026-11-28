@@ -1,4 +1,4 @@
-# PHP + Video Generation Models
+# Python + Video Generation Models
 
 ## Getting Started
 
@@ -11,7 +11,7 @@ cd video-generation-models-examples
 ```
 
 ```
-git checkout php
+git checkout python
 ```
 
 ```
@@ -19,9 +19,13 @@ mv .env.example .env # and set ENVs
 ```
 
 ```
-composer i
+python -m venv .venv # first, install virtualenv by "pip install virtualenv"
 ```
 
 ```
-php index.php # and done ... 
+source .venv/bin/activate
+```
+
+```
+python main.py # and done ... 
 ```
